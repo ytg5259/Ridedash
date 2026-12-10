@@ -1,0 +1,150 @@
+(() => {
+  const B = window.RideBLE;
+  const $ = id => document.getElementById(id);
+  const cfgKey = 'ridedash.cfg', lastKey = 'ridedash.last';
+  const cfg = Object.assign({ ftp: 200, kg: 70, erg: 150 }, JSON.parse(localStorage.getItem(cfgKey) || '{}'));
+  const live = { pm: null, trainer: null, hr: null, cad: null, left: null };
+  const win = [];
+  let samples = [], startIso = null, max3 = 0, demoTimer = null;
+  let gear = 6, erg = false, ctl = null;
+  const prev = { pm: null, csc: null };
+
+  const fmtT = s => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  const gradeOf = g => (g - 5) * 1.0;
+
+  // ---------- 전체화면 / 화면 켜짐 / 가로 고정 ----------
+  async function immersive() {
+    try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch {}
+    try { await screen.orientation.lock('landscape'); } catch {}
+    try { window._wl = await navigator.wakeLock.request('screen'); } catch {}
+  }
+  addEventListener('pointerdown', immersive, { once: true });
+  document.addEventListener('visibilitychange', async () => { if (!document.hidden) { try { window._wl = await navigator.wakeLock.request('screen'); } catch {} } });
+
+  // ---------- 블루투스 ----------
+  async function pick(service) {
+    return navigator.bluetooth.requestDevice({ filters: [{ services: [service] }], optionalServices: [B.U.power, B.U.csc, B.U.hr, B.U.ftms] });
+  }
+  async function notify(srv, svc, chr, fn) {
+    try { const s = await srv.getPrimaryService(svc), c = await s.getCharacteristic(chr);
+      c.addEventListener('characteristicvaluechanged', e => fn(e.target.value)); await c.startNotifications(); return c; }
+    catch { return null; }
+  }
+  const cadFrom = (key, crank) => { if (!crank) return; const c = B.crankCadence(prev[key], crank.revs, crank.time); prev[key] = c.state; if (c.rpm != null) live.cad = c.rpm; };
+
+  async function connectPm() {
+    try {
+      const dev = await pick(B.U.power), srv = await dev.gatt.connect();
+      $('dPm').classList.add('on');
+      await notify(srv, B.U.power, B.U.powerMeasure, dv => { const r = B.parseCyclingPower(dv); live.pm = Math.max(0, r.power); if (r.left != null) live.left = r.left; cadFrom('pm', r.crank); });
+      dev.addEventListener('gattserverdisconnected', () => { $('dPm').classList.remove('on'); live.pm = null; });
+    } catch (e) { err(e); }
+  }
+  async function connectHr() {
+    try {
+      const dev = await pick(B.U.hr), srv = await dev.gatt.connect();
+      $('dHr').classList.add('on');
+      await notify(srv, B.U.hr, B.U.hrMeasure, dv => { live.hr = B.parseHeartRate(dv); });
+      dev.addEventListener('gattserverdisconnected', () => { $('dHr').classList.remove('on'); live.hr = null; });
+    } catch (e) { err(e); }
+  }
+  async function connectTrainer() {
+    try {
+      const dev = await pick(B.U.ftms), srv = await dev.gatt.connect();
+      await notify(srv, B.U.ftms, B.U.bikeData, dv => {
+        const r = B.parseBikeData(dv);
+        if (r.power != null) live.trainer = Math.max(0, r.power);
+        if (r.cadence != null && prev.pm == null) live.cad = Math.round(r.cadence);
+        if (r.hr) live.hr = r.hr;
+      });
+      try {
+        const s = await srv.getPrimaryService(B.U.ftms); ctl = await s.getCharacteristic(B.U.ftmsControl);
+        try { await ctl.startNotifications(); } catch {}
+        await ctl.writeValueWithResponse(B.ftmsCmd.request());
+        await ctl.writeValueWithResponse(B.ftmsCmd.start());
+        $('trStat').textContent = '트레이너 연결됨'; applyTrainer();
+      } catch { $('trStat').textContent = '트레이너 연결(제어 불가)'; ctl = null; }
+      dev.addEventListener('gattserverdisconnected', () => { ctl = null; live.trainer = null; $('trStat').textContent = '트레이너 미연결'; });
+    } catch (e) { err(e); }
+  }
+  const err = e => { if (e && e.name !== 'NotFoundError') alert('연결 실패: ' + (e.message || e)); };
+
+  async function applyTrainer() {
+    if (!ctl) return;
+    try { await ctl.writeValueWithResponse(erg ? B.ftmsCmd.targetPower(cfg.erg) : B.ftmsCmd.simulate(gradeOf(gear))); } catch {}
+  }
+
+  // ---------- 기어 / ERG ----------
+  function drawGear() {
+    if (erg) { $('gLbl').textContent = '목표'; $('gVal').textContent = cfg.erg; $('gSub').textContent = 'W'; $('gDn').textContent = '− 10W'; $('gUp').textContent = '+ 10W'; }
+    else { const g = gradeOf(gear); $('gLbl').textContent = '기어'; $('gVal').textContent = `${gear}/20`; $('gSub').textContent = `${g >= 0 ? '+' : ''}${g.toFixed(1)}%`; $('gDn').textContent = '− 쉽게'; $('gUp').textContent = '+ 무겁게'; }
+  }
+  function shift(d) {
+    if (erg) cfg.erg = Math.min(800, Math.max(30, cfg.erg + d * 10)), saveCfg();
+    else gear = Math.min(20, Math.max(1, gear + d));
+    drawGear(); applyTrainer();
+  }
+  $('gDn').onclick = () => shift(-1); $('gUp').onclick = () => shift(1);
+  $('tog').onclick = () => { erg = !erg; $('tog').classList.toggle('on', erg); drawGear(); applyTrainer(); };
+
+  // ---------- 데모 ----------
+  function demo() {
+    if (demoTimer) { clearInterval(demoTimer); demoTimer = null; $('btnDemo').textContent = '데모'; live.pm = live.hr = live.cad = live.left = null; return; }
+    $('btnDemo').textContent = '데모 끄기'; let t = 0;
+    demoTimer = setInterval(() => {
+      t++; live.pm = Math.max(0, Math.round(190 + 60 * Math.sin(t / 20) + (Math.random() - .5) * 40));
+      live.hr = Math.round(130 + 25 * Math.sin(t / 60) + Math.random() * 3);
+      live.cad = Math.round(88 + 6 * Math.sin(t / 15) + Math.random() * 3);
+      live.left = 49 + Math.round(Math.sin(t / 9) * 3);
+    }, 1000);
+  }
+
+  // ---------- 1초 갱신 ----------
+  function tick() {
+    const p = live.pm ?? live.trainer;
+    if (p != null) { win.push(p); if (win.length > 3) win.shift(); }
+    const a3 = win.length ? Math.round(avg(win)) : 0;
+    $('power').textContent = a3;
+    $('cad').textContent = live.cad ?? '--';
+    $('hr').textContent = live.hr ?? '--';
+    if (win.length === 3) max3 = Math.max(max3, a3);
+    if (!startIso && p > 0) startIso = new Date().toISOString();
+    if (startIso) samples.push({ t: samples.length, p: p ?? '', h: live.hr ?? '', c: live.cad ?? '' });
+    const ps = samples.map(s => s.p).filter(x => x !== ''), ap = avg(ps);
+    $('time').textContent = fmtT(samples.length);
+    $('avgp').textContent = ap.toFixed(1); $('wkg').textContent = (ap / cfg.kg).toFixed(1);
+    $('max3').textContent = max3; $('kj').textContent = Math.round(ps.reduce((x, y) => x + y, 0) / 1000);
+    $('pftp').textContent = Math.round(a3 / cfg.ftp * 100);
+    const L = live.left; $('lv').textContent = L == null ? '--' : Math.round(L); $('rv').textContent = L == null ? '--' : Math.round(100 - L);
+    $('barL').style.width = (L ?? 50) + '%';
+  }
+  setInterval(tick, 1000); tick();
+
+  // ---------- 리셋 / 저장 / 설정 ----------
+  function reset() {
+    if (samples.length > 10) localStorage.setItem(lastKey, JSON.stringify({ start: startIso, samples }));
+    samples = []; startIso = null; max3 = 0; win.length = 0; tick();
+  }
+  function saveCfg() { localStorage.setItem(cfgKey, JSON.stringify(cfg)); $('cfg').textContent = `FTP ${cfg.ftp} W · ${cfg.kg.toFixed(1)} kg`; }
+  saveCfg(); drawGear();
+  const last = () => { if (samples.length > 10) return { start: startIso, samples }; return JSON.parse(localStorage.getItem(lastKey) || 'null'); };
+  const download = (name, text, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); };
+  const csv = r => 'sec,power_w,hr_bpm,cadence_rpm\n' + r.samples.map(s => [s.t, s.p, s.h, s.c].join(',')).join('\n');
+  function tcx(r) {
+    const t0 = new Date(r.start).getTime();
+    const pts = r.samples.map(s => `<Trackpoint><Time>${new Date(t0 + s.t * 1000).toISOString()}</Time>` + (s.h !== '' ? `<HeartRateBpm><Value>${s.h}</Value></HeartRateBpm>` : '') + (s.c !== '' ? `<Cadence>${s.c}</Cadence>` : '') + (s.p !== '' ? `<Extensions><TPX xmlns="http://www.garmin.com/xmlschemas/ActivityExtension/v2"><Watts>${s.p}</Watts></TPX></Extensions>` : '') + `</Trackpoint>`).join('');
+    return `<?xml version="1.0" encoding="UTF-8"?><TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2"><Activities><Activity Sport="Biking"><Id>${r.start}</Id><Lap StartTime="${r.start}"><TotalTimeSeconds>${r.samples.length}</TotalTimeSeconds><Intensity>Active</Intensity><TriggerMethod>Manual</TriggerMethod><Track>${pts}</Track></Lap></Activity></Activities></TrainingCenterDatabase>`;
+  }
+  const ex = f => { const r = last(); if (!r) return alert('저장된 기록이 없습니다.'); f(r); };
+  $('exCsv').onclick = () => ex(r => download(`ride-${r.start.slice(0, 10)}.csv`, csv(r), 'text/csv'));
+  $('exTcx').onclick = () => ex(r => download(`ride-${r.start.slice(0, 10)}.tcx`, tcx(r), 'application/xml'));
+  $('btnSet').onclick = () => { $('iFtp').value = cfg.ftp; $('iKg').value = cfg.kg; $('iErg').value = cfg.erg; $('dlg').showModal(); };
+  $('dlgOk').onclick = () => { cfg.ftp = +$('iFtp').value || 200; cfg.kg = +$('iKg').value || 70; cfg.erg = +$('iErg').value || 150; saveCfg(); drawGear(); applyTrainer(); $('dlg').close(); };
+  $('fs').onclick = () => { $('dlg').close(); immersive(); };
+  $('btnReset').onclick = () => { if (!samples.length || confirm('기록을 저장하고 리셋할까요?')) reset(); };
+  $('btnDemo').onclick = demo;
+  if (!navigator.bluetooth) $('warn').textContent = '이 브라우저는 블루투스(Web Bluetooth)를 지원하지 않습니다. 안드로이드 Chrome에서 열어 주세요.';
+  $('btnPm').onclick = connectPm; $('btnHr').onclick = connectHr; $('btnTr').onclick = connectTrainer;
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

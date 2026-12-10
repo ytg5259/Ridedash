@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0a0a0c">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<title>RideDash</title>
+<style>
+  :root { --bg:#0a0a0c; --card:#18181c; --tx:#f2f2f5; --sub:#9a9aa5; --pw:#2dd4bf; --hr:#ff4d6d; --cd:#ffb020; --l:#4fc3f7; --r:#ffa726; --ac:#d0bcff; }
+  * { box-sizing:border-box; margin:0; -webkit-tap-highlight-color:transparent; user-select:none; }
+  html, body { height:100%; background:var(--bg); color:var(--tx); overflow:hidden; overscroll-behavior:none; touch-action:manipulation;
+    font-family:system-ui,-apple-system,"Noto Sans KR",sans-serif; }
+  body { height:100dvh; padding:max(1.2vh,env(safe-area-inset-top)) max(1.4vw,env(safe-area-inset-right)) max(1.2vh,env(safe-area-inset-bottom)) max(1.4vw,env(safe-area-inset-left));
+    display:grid; grid-template-rows:auto 1fr auto auto auto; gap:1.4vh; }
+  .top { display:flex; align-items:center; gap:2vw; font-size:3.6vh; color:var(--sub); }
+  .top .sp { flex:1; }
+  .dot { display:inline-block; width:2.4vh; height:2.4vh; border-radius:50%; background:#555; margin-right:.8vh; vertical-align:middle; }
+  .dot.on { background:#22c55e; }
+  .link { color:var(--ac); font-weight:600; background:none; border:0; font-size:inherit; padding:.6vh 1vw; }
+  .pill { background:var(--ac); color:#2a1a4a; border:0; border-radius:99px; padding:1.4vh 3vw; font-size:3.6vh; font-weight:700; }
+  .card { background:var(--card); border-radius:2.4vh; padding:1.6vh 1.8vw; min-height:0; }
+  .lbl { font-size:2.8vh; color:var(--sub); letter-spacing:.04em; }
+  .num { font-weight:700; font-variant-numeric:tabular-nums; line-height:1; white-space:nowrap; }
+  .num small { font-size:.32em; color:var(--sub); font-weight:500; margin-left:.3em; }
+  .main { display:grid; grid-template-columns:1.25fr 1fr; gap:1.4vw; min-height:0; }
+  .power { display:flex; flex-direction:column; justify-content:space-between; }
+  .power .num { font-size:26vh; text-align:center; color:var(--tx); }
+  .side { display:grid; grid-template-rows:1fr 1fr; gap:1.4vh; min-height:0; }
+  .side .card { display:flex; flex-direction:column; justify-content:space-between; }
+  .side .num { font-size:17vh; text-align:center; }
+  #cadCard .num { color:var(--cd); } #hrCard .num { color:var(--hr); }
+  .bal { display:flex; align-items:center; gap:1.6vw; padding:1vh 1.8vw; font-size:4vh; font-weight:700; }
+  .bal .l { color:var(--l); min-width:9vw; } .bal .r { color:var(--r); min-width:9vw; text-align:right; }
+  .bar { flex:1; height:2.6vh; border-radius:99px; background:var(--r); overflow:hidden; }
+  .bar i { display:block; height:100%; width:50%; background:var(--l); transition:width .4s; }
+  .stats { display:grid; grid-template-columns:repeat(5,1fr); gap:1.2vw; }
+  .stats .card { padding:1.2vh 1.4vw; } .stats .lbl { font-size:2.6vh; } .stats .num { font-size:6.4vh; margin-top:.8vh; }
+  .stats .num small { font-size:.5em; } .stats .wkg { color:var(--l); font-size:.5em; margin-left:.5em; }
+  .ctl { display:flex; align-items:center; gap:2vw; font-size:3.8vh; }
+  .ctl .sp { flex:1; }
+  .tog { width:9vh; height:5vh; border-radius:99px; background:#333; position:relative; border:2px solid #444; padding:0; }
+  .tog::after { content:""; position:absolute; top:.5vh; left:.6vh; width:3.4vh; height:3.4vh; border-radius:50%; background:#888; transition:.2s; }
+  .tog.on { background:var(--ac); border-color:var(--ac); } .tog.on::after { left:4.2vh; background:#2a1a4a; }
+  .btn { border:2px solid #777; background:none; color:var(--tx); border-radius:99px; padding:1.2vh 2.6vw; font-size:3.8vh; }
+  .gear { font-size:5.4vh; font-weight:700; min-width:14vw; text-align:center; }
+  .gear small { font-size:.55em; color:var(--sub); font-weight:500; margin-left:.6em; }
+  dialog { background:#1f1f25; color:var(--tx); border:0; border-radius:2vh; padding:2.4vh 2.4vw; width:min(560px,92vw); max-height:94dvh; overflow:auto; }
+  dialog::backdrop { background:rgba(0,0,0,.7); }
+  dialog h3 { margin-bottom:1.4vh; } dialog label { display:flex; justify-content:space-between; align-items:center; margin:1.2vh 0; gap:2vw; }
+  dialog input { background:#111; color:var(--tx); border:1px solid #444; border-radius:8px; padding:8px; width:120px; font-size:16px; }
+  dialog .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:1.4vh; }
+  dialog button { background:#2d2d36; color:var(--tx); border:0; border-radius:10px; padding:10px 14px; font-size:15px; }
+  .hint { font-size:12px; color:var(--sub); margin-top:8px; }
+</style>
+</head>
+<body>
+<div class="top">
+  <button class="link" id="btnPm" style="color:inherit"><span class="dot" id="dPm"></span>파워미터</button>
+  <button class="link" id="btnHr" style="color:inherit"><span class="dot" id="dHr"></span>심박</button>
+  <span class="sp"></span>
+  <span id="cfg">FTP 200 W · 70.0 kg</span>
+  <button class="link" id="btnReset">리셋</button>
+  <button class="link" id="btnDemo">데모</button>
+  <button class="pill" id="btnSet">설정</button>
+</div>
+<div class="main">
+  <div class="card power"><div class="lbl">POWER 3s</div><div class="num"><span id="power">0</span><small>W</small></div><div></div></div>
+  <div class="side">
+    <div class="card" id="cadCard"><div class="lbl">CADENCE (rpm)</div><div class="num"><span id="cad">--</span></div></div>
+    <div class="card" id="hrCard"><div class="lbl">HEART RATE (bpm)</div><div class="num"><span id="hr">--</span></div></div>
+  </div>
+</div>
+<div class="card bal"><span class="l">L <span id="lv">--</span></span><div class="bar"><i id="barL"></i></div><span class="r"><span id="rv">--</span> R</span></div>
+<div class="stats">
+  <div class="card"><div class="lbl">시간</div><div class="num" id="time">0:00:00</div></div>
+  <div class="card"><div class="lbl">평균 파워</div><div class="num"><span id="avgp">0.0</span><small>W</small><span class="wkg"><span id="wkg">0.0</span> W/kg</span></div></div>
+  <div class="card"><div class="lbl">최대 3s</div><div class="num"><span id="max3">0</span><small>W</small></div></div>
+  <div class="card"><div class="lbl">일량</div><div class="num"><span id="kj">0</span><small>kJ</small></div></div>
+  <div class="card"><div class="lbl">%FTP</div><div class="num"><span id="pftp">0</span><small>%</small></div></div>
+</div>
+<div class="ctl card">
+  <button class="link" id="btnTr" style="color:var(--sub)"><span id="trStat">트레이너 미연결</span></button>
+  <b>ERG</b><button class="tog" id="tog" aria-label="ERG"></button>
+  <span class="sp"></span>
+  <span style="color:var(--sub)" id="gLbl">기어</span>
+  <button class="btn" id="gDn">− 쉽게</button>
+  <span class="gear"><span id="gVal">6/20</span><small id="gSub">+1.0%</small></span>
+  <button class="btn" id="gUp">+ 무겁게</button>
+</div>
+<dialog id="dlg">
+  <h3>설정</h3>
+  <label>FTP (W)<input id="iFtp" type="number" min="50" max="600"></label>
+  <label>체중 (kg)<input id="iKg" type="number" min="30" max="200" step="0.1"></label>
+  <label>ERG 목표 파워 (W)<input id="iErg" type="number" min="30" max="800" step="5"></label>
+  <div class="row"><button id="exCsv">마지막 기록 CSV</button><button id="exTcx">마지막 기록 TCX</button></div>
+  <div class="row"><button id="dlgOk" style="background:var(--ac);color:#2a1a4a;font-weight:700">저장</button><button id="fs">전체화면</button></div>
+  <div class="hint" id="warn"></div>
+</dialog>
+<script src="ble.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
