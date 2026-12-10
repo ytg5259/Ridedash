@@ -16,15 +16,19 @@
   // ---------- 전체화면 / 화면 켜짐 / 가로 고정 ----------
   async function immersive() {
     try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch {}
-    try { await screen.orientation.lock('landscape'); } catch {}
     try { window._wl = await navigator.wakeLock.request('screen'); } catch {}
   }
   addEventListener('pointerdown', immersive, { once: true });
   document.addEventListener('visibilitychange', async () => { if (!document.hidden) { try { window._wl = await navigator.wakeLock.request('screen'); } catch {} } });
 
   // ---------- 블루투스 ----------
-  async function pick(service) {
-    return navigator.bluetooth.requestDevice({ filters: [{ services: [service] }], optionalServices: [B.U.power, B.U.csc, B.U.hr, B.U.ftms] });
+  const opt = [B.U.power, B.U.csc, B.U.hr, B.U.ftms];
+  const conn = new Map();   // 기기 id -> GATT 서버 (한 기기를 파워미터/트레이너로 같이 쓸 때 재사용)
+  const pick = service => navigator.bluetooth.requestDevice({ filters: [{ services: [service] }], optionalServices: opt });
+  const pickAll = () => navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: opt });
+  async function gatt(dev) {
+    if (conn.has(dev.id) && conn.get(dev.id).connected) return conn.get(dev.id);
+    const srv = await dev.gatt.connect(); conn.set(dev.id, srv); return srv;
   }
   async function notify(srv, svc, chr, fn) {
     try { const s = await srv.getPrimaryService(svc), c = await s.getCharacteristic(chr);
@@ -35,7 +39,7 @@
 
   async function connectPm() {
     try {
-      const dev = await pick(B.U.power), srv = await dev.gatt.connect();
+      const dev = await pick(B.U.power), srv = await gatt(dev);
       $('dPm').classList.add('on');
       await notify(srv, B.U.power, B.U.powerMeasure, dv => { const r = B.parseCyclingPower(dv); live.pm = Math.max(0, r.power); if (r.left != null) live.left = r.left; cadFrom('pm', r.crank); });
       dev.addEventListener('gattserverdisconnected', () => { $('dPm').classList.remove('on'); live.pm = null; });
@@ -43,7 +47,7 @@
   }
   async function connectHr() {
     try {
-      const dev = await pick(B.U.hr), srv = await dev.gatt.connect();
+      const dev = await pick(B.U.hr), srv = await gatt(dev);
       $('dHr').classList.add('on');
       await notify(srv, B.U.hr, B.U.hrMeasure, dv => { live.hr = B.parseHeartRate(dv); });
       dev.addEventListener('gattserverdisconnected', () => { $('dHr').classList.remove('on'); live.hr = null; });
@@ -51,7 +55,7 @@
   }
   async function connectTrainer() {
     try {
-      const dev = await pick(B.U.ftms), srv = await dev.gatt.connect();
+      const dev = await pickAll(), srv = await gatt(dev);
       await notify(srv, B.U.ftms, B.U.bikeData, dv => {
         const r = B.parseBikeData(dv);
         if (r.power != null) live.trainer = Math.max(0, r.power);
