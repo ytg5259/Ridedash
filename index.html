@@ -47,12 +47,14 @@
   .btn { border:2px solid #777; background:none; color:var(--tx); border-radius:99px; padding:calc(var(--u)*1.2) 2.6vw; font-size:calc(var(--u)*3.8); }
   .gear { font-size:calc(var(--u)*5.4); font-weight:700; min-width:14vw; text-align:center; }
   .gear small { font-size:.55em; color:var(--sub); font-weight:500; margin-left:.6em; }
-  dialog { background:#1f1f25; color:var(--tx); border:0; border-radius:calc(var(--u)*2); padding:calc(var(--u)*2.4) 2.4vw; width:min(560px,92vw); max-height:94dvh; overflow:auto; }
+  dialog { margin:auto; background:#1f1f25; color:var(--tx); border:0; border-radius:calc(var(--u)*2); padding:calc(var(--u)*2.4) 2.4vw; width:min(560px,92vw); max-height:94dvh; overflow:auto; }
   dialog::backdrop { background:rgba(0,0,0,.7); }
   dialog h3 { margin-bottom:calc(var(--u)*1.4); } dialog label { display:flex; justify-content:space-between; align-items:center; margin:calc(var(--u)*1.2) 0; gap:2vw; }
   dialog input { background:#111; color:var(--tx); border:1px solid #444; border-radius:8px; padding:8px; width:120px; font-size:16px; }
   dialog .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:calc(var(--u)*1.4); }
   dialog button { background:#2d2d36; color:var(--tx); border:0; border-radius:10px; padding:10px 14px; font-size:15px; }
+  .devs { margin-bottom:6px; } .dev { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #333; }
+  .st { font-size:13px; color:var(--sub); margin-top:3px; } .st.on { color:#22c55e; }
   .hint { font-size:12px; color:var(--sub); margin-top:8px; }
 
   @media (orientation: portrait) {
@@ -117,6 +119,11 @@
 </div>
 <dialog id="dlg">
   <h3>설정</h3>
+  <div class="devs">
+    <div class="dev"><div><b>파워미터</b><div class="st" id="st_pm">미연결</div></div><button id="bt_pm">연결</button></div>
+    <div class="dev"><div><b>트레이너</b> (Tacx Neo 2T 등)<div class="st" id="st_tr">미연결</div></div><button id="bt_tr">연결</button></div>
+    <div class="dev"><div><b>심박계</b><div class="st" id="st_hr">미연결</div></div><button id="bt_hr">연결</button></div>
+  </div>
   <label>FTP (W)<input id="iFtp" type="number" min="50" max="600"></label>
   <label>체중 (kg)<input id="iKg" type="number" min="30" max="200" step="0.1"></label>
   <label>ERG 목표 파워 (W)<input id="iErg" type="number" min="30" max="800" step="5"></label>

@@ -23,7 +23,9 @@
 
   // ---------- 블루투스 ----------
   const opt = [B.U.power, B.U.csc, B.U.hr, B.U.ftms];
-  const conn = new Map();   // 기기 id -> GATT 서버 (한 기기를 파워미터/트레이너로 같이 쓸 때 재사용)
+  const conn = new Map();                       // 기기 id -> GATT 서버 (한 기기를 여러 용도로 쓸 때 재사용)
+  const slots = { pm: null, tr: null, hr: null }; // 연결된 기기: 파워미터 / 트레이너 / 심박계
+  const watched = new Set();
   const pick = service => navigator.bluetooth.requestDevice({ filters: [{ services: [service] }], optionalServices: opt });
   const pickAll = () => navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: opt });
   async function gatt(dev) {
@@ -37,42 +39,67 @@
   }
   const cadFrom = (key, crank) => { if (!crank) return; const c = B.crankCadence(prev[key], crank.revs, crank.time); prev[key] = c.state; if (c.rpm != null) live.cad = c.rpm; };
 
-  async function connectPm() {
-    try {
-      const dev = await pick(B.U.power), srv = await gatt(dev);
-      $('dPm').classList.add('on');
-      await notify(srv, B.U.power, B.U.powerMeasure, dv => { const r = B.parseCyclingPower(dv); live.pm = Math.max(0, r.power); if (r.left != null) live.left = r.left; cadFrom('pm', r.crank); });
-      dev.addEventListener('gattserverdisconnected', () => { $('dPm').classList.remove('on'); live.pm = null; });
-    } catch (e) { err(e); }
+  function render() {
+    for (const k of ['pm', 'tr', 'hr']) {
+      const s = slots[k], st = $('st_' + k);
+      st.textContent = s ? `연결됨 · ${s.name}` : '미연결'; st.className = 'st' + (s ? ' on' : '');
+      $('bt_' + k).textContent = s ? '해제' : '연결';
+    }
+    $('dPm').classList.toggle('on', !!slots.pm); $('dHr').classList.toggle('on', !!slots.hr);
+    $('trStat').textContent = slots.tr ? (ctl ? '트레이너 연결됨' : '트레이너 연결(제어 불가)') : '트레이너 미연결';
   }
-  async function connectHr() {
-    try {
-      const dev = await pick(B.U.hr), srv = await gatt(dev);
-      $('dHr').classList.add('on');
-      await notify(srv, B.U.hr, B.U.hrMeasure, dv => { live.hr = B.parseHeartRate(dv); });
-      dev.addEventListener('gattserverdisconnected', () => { $('dHr').classList.remove('on'); live.hr = null; });
-    } catch (e) { err(e); }
+  function clearSlot(k) {
+    slots[k] = null;
+    if (k === 'pm') { live.pm = null; prev.pm = null; }
+    if (k === 'tr') { live.trainer = null; ctl = null; }
+    if (k === 'hr') live.hr = null;
   }
-  async function connectTrainer() {
-    try {
-      const dev = await pickAll(), srv = await gatt(dev);
-      await notify(srv, B.U.ftms, B.U.bikeData, dv => {
-        const r = B.parseBikeData(dv);
-        if (r.power != null) live.trainer = Math.max(0, r.power);
-        if (r.cadence != null && prev.pm == null) live.cad = Math.round(r.cadence);
-        if (r.hr) live.hr = r.hr;
-      });
-      try {
-        const s = await srv.getPrimaryService(B.U.ftms); ctl = await s.getCharacteristic(B.U.ftmsControl);
-        try { await ctl.startNotifications(); } catch {}
-        await ctl.writeValueWithResponse(B.ftmsCmd.request());
-        await ctl.writeValueWithResponse(B.ftmsCmd.start());
-        $('trStat').textContent = '트레이너 연결됨'; applyTrainer();
-      } catch { $('trStat').textContent = '트레이너 연결(제어 불가)'; ctl = null; }
-      dev.addEventListener('gattserverdisconnected', () => { ctl = null; live.trainer = null; $('trStat').textContent = '트레이너 미연결'; });
-    } catch (e) { err(e); }
+  function release(k) {
+    const s = slots[k]; if (!s) return;
+    clearSlot(k);
+    if (!Object.values(slots).some(x => x && x.dev.id === s.dev.id)) { try { s.dev.gatt.disconnect(); } catch {} conn.delete(s.dev.id); }
+    render();
+  }
+  function register(k, dev) {
+    slots[k] = { dev, name: dev.name || '이름 없음' };
+    if (!watched.has(dev)) {
+      watched.add(dev);
+      dev.addEventListener('gattserverdisconnected', () => { conn.delete(dev.id); for (const x of ['pm', 'tr', 'hr']) if (slots[x] && slots[x].dev === dev) clearSlot(x); render(); });
+    }
+    render();
   }
   const err = e => { if (e && e.name !== 'NotFoundError') alert('연결 실패: ' + (e.message || e)); };
+
+  async function connectPm() {
+    const dev = await pick(B.U.power), srv = await gatt(dev); register('pm', dev);
+    await notify(srv, B.U.power, B.U.powerMeasure, dv => { if (!slots.pm) return; const r = B.parseCyclingPower(dv); live.pm = Math.max(0, r.power); if (r.left != null) live.left = r.left; cadFrom('pm', r.crank); });
+  }
+  async function connectHr() {
+    const dev = await pick(B.U.hr), srv = await gatt(dev); register('hr', dev);
+    await notify(srv, B.U.hr, B.U.hrMeasure, dv => { if (slots.hr) live.hr = B.parseHeartRate(dv); });
+  }
+  async function connectTrainer() {
+    const dev = await pickAll(), srv = await gatt(dev); register('tr', dev);
+    await notify(srv, B.U.ftms, B.U.bikeData, dv => {
+      if (!slots.tr) return; const r = B.parseBikeData(dv);
+      if (r.power != null) live.trainer = Math.max(0, r.power);
+      if (r.cadence != null && !slots.pm) live.cad = Math.round(r.cadence);
+      if (r.hr && !slots.hr) live.hr = r.hr;
+    });
+    try {
+      const s = await srv.getPrimaryService(B.U.ftms); ctl = await s.getCharacteristic(B.U.ftmsControl);
+      try { await ctl.startNotifications(); } catch {}
+      await ctl.writeValueWithResponse(B.ftmsCmd.request());
+      await ctl.writeValueWithResponse(B.ftmsCmd.start());
+      applyTrainer();
+    } catch { ctl = null; }
+    render();
+  }
+  const connectors = { pm: connectPm, tr: connectTrainer, hr: connectHr };
+  async function toggle(k) {
+    if (slots[k]) return release(k);
+    try { await connectors[k](); } catch (e) { if (slots[k]) release(k); err(e); }
+  }
 
   async function applyTrainer() {
     if (!ctl) return;
@@ -149,6 +176,8 @@
   $('btnReset').onclick = () => { if (!samples.length || confirm('기록을 저장하고 리셋할까요?')) reset(); };
   $('btnDemo').onclick = demo;
   if (!navigator.bluetooth) $('warn').textContent = '이 브라우저는 블루투스(Web Bluetooth)를 지원하지 않습니다. 안드로이드 Chrome에서 열어 주세요.';
-  $('btnPm').onclick = connectPm; $('btnHr').onclick = connectHr; $('btnTr').onclick = connectTrainer;
+  for (const k of ['pm', 'tr', 'hr']) $('bt_' + k).onclick = () => toggle(k);
+  $('btnPm').onclick = () => toggle('pm'); $('btnHr').onclick = () => toggle('hr'); $('btnTr').onclick = () => toggle('tr');
+  render();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
