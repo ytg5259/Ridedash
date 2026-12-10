@@ -6,7 +6,7 @@
   const live = { pm: null, trainer: null, hr: null, cad: null, left: null };
   const win = [];
   let samples = [], startIso = null, max3 = 0, demoTimer = null;
-  let gear = 6, erg = false, ctl = null;
+  let gear = 6, erg = false, ctl = null, ctlMsg = '', lastResp = null;
   const prev = { pm: null, csc: null };
 
   const fmtT = s => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -47,11 +47,11 @@
     for (const k of ['pm', 'tr', 'hr']) {
       const s = slots[k], stt = state(k), st = $('st_' + k);
       const txt = { off: '미연결', on: `연결됨 · ${s && s.name} · 데이터 수신 중`, warn: `연결됨 · ${s && s.name} · 데이터 없음 ` + (k === 'hr' ? '(심박계 착용을 확인하세요)' : '(페달을 돌려 보세요)') }[stt];
-      st.textContent = txt; st.className = 'st ' + stt;
+      st.textContent = txt + (k === 'tr' && s && ctlMsg ? ` / 제어: ${ctlMsg}` : ''); st.className = 'st ' + stt;
       $('bt_' + k).textContent = s ? '해제' : '연결';
       $(dot[k]).className = 'dot ' + stt;
     }
-    $('trStat').textContent = slots.tr ? (ctl ? '트레이너 연결됨' : '트레이너 연결(제어 불가)') : '트레이너 미연결';
+    $('trStat').textContent = slots.tr ? (ctl ? (ctlMsg ? '트레이너 제어 오류' : '트레이너 연결됨') : '트레이너 연결(제어 불가)') : '트레이너 미연결';
   }
   function clearSlot(k) {
     slots[k] = null;
@@ -91,13 +91,15 @@
       if (r.cadence != null && !slots.pm) live.cad = Math.round(r.cadence);
       if (r.hr && !slots.hr) live.hr = r.hr;
     });
+    ctlMsg = '';
     try {
       const s = await srv.getPrimaryService(B.U.ftms); ctl = await s.getCharacteristic(B.U.ftmsControl);
-      try { await ctl.startNotifications(); } catch {}
-      await ctl.writeValueWithResponse(B.ftmsCmd.request());
-      await ctl.writeValueWithResponse(B.ftmsCmd.start());
+      ctl.addEventListener('characteristicvaluechanged', e => { const v = e.target.value; if (v.byteLength >= 3 && v.getUint8(0) === 0x80) lastResp = { op: v.getUint8(1), code: v.getUint8(2) }; });
+      try { await ctl.startNotifications(); } catch (e) { ctlMsg = '응답 알림 켜기 실패: ' + e.message; }
+      await sendCmd(B.ftmsCmd.request(), 0x00);
+      await sendCmd(B.ftmsCmd.start(), 0x07);
       applyTrainer();
-    } catch { ctl = null; }
+    } catch (e) { ctl = null; ctlMsg = `${e.name}: ${e.message}`; }
     render();
   }
   const connectors = { pm: connectPm, tr: connectTrainer, hr: connectHr };
@@ -106,9 +108,19 @@
     try { await connectors[k](); } catch (e) { if (slots[k]) release(k); err(e); }
   }
 
+  // 트레이너에 명령을 보내고 응답 코드(1=성공)를 확인한다. 실패하면 이유를 남긴다.
+  const CODES = { 2: '지원 안 함', 3: '값이 잘못됨', 4: '실행 실패', 5: '제어 권한 없음(다른 앱이 제어 중일 수 있음)' };
+  async function sendCmd(cmd, op) {
+    lastResp = null;
+    await ctl.writeValueWithResponse(cmd);
+    for (let i = 0; i < 15 && !(lastResp && lastResp.op === op); i++) await new Promise(r => setTimeout(r, 100));
+    if (lastResp && lastResp.op === op && lastResp.code !== 1) throw new Error(`명령 0x${op.toString(16)} 거부: ${CODES[lastResp.code] || '코드 ' + lastResp.code}`);
+  }
   async function applyTrainer() {
     if (!ctl) return;
-    try { await ctl.writeValueWithResponse(erg ? B.ftmsCmd.targetPower(cfg.erg) : B.ftmsCmd.simulate(gradeOf(gear))); } catch {}
+    try { erg ? await sendCmd(B.ftmsCmd.targetPower(cfg.erg), 0x05) : await sendCmd(B.ftmsCmd.simulate(gradeOf(gear)), 0x11); ctlMsg = ''; }
+    catch (e) { ctlMsg = `${e.name}: ${e.message}`; }
+    render();
   }
 
   // ---------- 기어 / ERG ----------
