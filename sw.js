@@ -1,6 +1,6 @@
 // 네트워크 우선(항상 최신) + 오프라인이면 저장본 사용.
 // Cloudflare가 /index.html -> / 로 리다이렉트하므로, 리다이렉트된 응답은 깨끗한 응답으로 바꿔서 사용한다.
-const C = 'ridedash-v5';
+const C = 'ridedash-v6';
 const FILES = ['./', './app.js', './ble.js', './manifest.webmanifest', './icon.svg'];
 async function clean(r) {
   if (!r.redirected) return r;

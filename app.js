@@ -25,6 +25,7 @@
   const opt = [B.U.power, B.U.csc, B.U.hr, B.U.ftms];
   const conn = new Map();                       // 기기 id -> GATT 서버 (한 기기를 여러 용도로 쓸 때 재사용)
   const slots = { pm: null, tr: null, hr: null }; // 연결된 기기: 파워미터 / 트레이너 / 심박계
+  const seen = { pm: 0, tr: 0, hr: 0 };          // 마지막 데이터 수신 시각
   const watched = new Set();
   const pick = service => navigator.bluetooth.requestDevice({ filters: [{ services: [service] }], optionalServices: opt });
   const pickAll = () => navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: opt });
@@ -39,13 +40,17 @@
   }
   const cadFrom = (key, crank) => { if (!crank) return; const c = B.crankCadence(prev[key], crank.revs, crank.time); prev[key] = c.state; if (c.rpm != null) live.cad = c.rpm; };
 
+  // 연결 상태: 회색=미연결, 주황=연결됐지만 데이터 없음, 초록=데이터 수신 중
+  function state(k) { if (!slots[k]) return 'off'; return Date.now() - seen[k] < 4000 ? 'on' : 'warn'; }
   function render() {
+    const dot = { pm: 'dPm', tr: 'dTr', hr: 'dHr' };
     for (const k of ['pm', 'tr', 'hr']) {
-      const s = slots[k], st = $('st_' + k);
-      st.textContent = s ? `연결됨 · ${s.name}` : '미연결'; st.className = 'st' + (s ? ' on' : '');
+      const s = slots[k], stt = state(k), st = $('st_' + k);
+      const txt = { off: '미연결', on: `연결됨 · ${s && s.name} · 데이터 수신 중`, warn: `연결됨 · ${s && s.name} · 데이터 없음 ` + (k === 'hr' ? '(심박계 착용을 확인하세요)' : '(페달을 돌려 보세요)') }[stt];
+      st.textContent = txt; st.className = 'st ' + stt;
       $('bt_' + k).textContent = s ? '해제' : '연결';
+      $(dot[k]).className = 'dot ' + stt;
     }
-    $('dPm').classList.toggle('on', !!slots.pm); $('dHr').classList.toggle('on', !!slots.hr);
     $('trStat').textContent = slots.tr ? (ctl ? '트레이너 연결됨' : '트레이너 연결(제어 불가)') : '트레이너 미연결';
   }
   function clearSlot(k) {
@@ -72,16 +77,16 @@
 
   async function connectPm() {
     const dev = await pick(B.U.power), srv = await gatt(dev); register('pm', dev);
-    await notify(srv, B.U.power, B.U.powerMeasure, dv => { if (!slots.pm) return; const r = B.parseCyclingPower(dv); live.pm = Math.max(0, r.power); if (r.left != null) live.left = r.left; cadFrom('pm', r.crank); });
+    await notify(srv, B.U.power, B.U.powerMeasure, dv => { if (!slots.pm) return; seen.pm = Date.now(); const r = B.parseCyclingPower(dv); live.pm = Math.max(0, r.power); if (r.left != null) live.left = r.left; cadFrom('pm', r.crank); });
   }
   async function connectHr() {
     const dev = await pick(B.U.hr), srv = await gatt(dev); register('hr', dev);
-    await notify(srv, B.U.hr, B.U.hrMeasure, dv => { if (slots.hr) live.hr = B.parseHeartRate(dv); });
+    await notify(srv, B.U.hr, B.U.hrMeasure, dv => { if (slots.hr) { seen.hr = Date.now(); live.hr = B.parseHeartRate(dv); } });
   }
   async function connectTrainer() {
     const dev = await pickAll(), srv = await gatt(dev); register('tr', dev);
     await notify(srv, B.U.ftms, B.U.bikeData, dv => {
-      if (!slots.tr) return; const r = B.parseBikeData(dv);
+      if (!slots.tr) return; seen.tr = Date.now(); const r = B.parseBikeData(dv);
       if (r.power != null) live.trainer = Math.max(0, r.power);
       if (r.cadence != null && !slots.pm) live.cad = Math.round(r.cadence);
       if (r.hr && !slots.hr) live.hr = r.hr;
@@ -133,6 +138,7 @@
 
   // ---------- 1초 갱신 ----------
   function tick() {
+    render();
     const p = live.pm ?? live.trainer;
     if (p != null) { win.push(p); if (win.length > 3) win.shift(); }
     const a3 = win.length ? Math.round(avg(win)) : 0;
@@ -177,7 +183,7 @@
   $('btnDemo').onclick = demo;
   if (!navigator.bluetooth) $('warn').textContent = '이 브라우저는 블루투스(Web Bluetooth)를 지원하지 않습니다. 안드로이드 Chrome에서 열어 주세요.';
   for (const k of ['pm', 'tr', 'hr']) $('bt_' + k).onclick = () => toggle(k);
-  $('btnPm').onclick = () => toggle('pm'); $('btnHr').onclick = () => toggle('hr'); $('btnTr').onclick = () => toggle('tr');
+  $('btnPm').onclick = () => toggle('pm'); $('btnHr').onclick = () => toggle('hr'); $('btnTr').onclick = () => toggle('tr'); $('btnTrTop').onclick = () => toggle('tr');
   render();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

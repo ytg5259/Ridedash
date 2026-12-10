@@ -18,7 +18,7 @@
   .top { display:flex; align-items:center; gap:2vw; font-size:calc(var(--u)*3.6); color:var(--sub); }
   .top .sp { flex:1; }
   .dot { display:inline-block; width:calc(var(--u)*2.4); height:calc(var(--u)*2.4); border-radius:50%; background:#555; margin-right:calc(var(--u)*.8); vertical-align:middle; }
-  .dot.on { background:#22c55e; }
+  .dot.on { background:#22c55e; } .dot.warn { background:#f59e0b; }
   .link { color:var(--ac); font-weight:600; background:none; border:0; font-size:inherit; padding:calc(var(--u)*.6) 1vw; }
   .pill { background:var(--ac); color:#2a1a4a; border:0; border-radius:99px; padding:calc(var(--u)*1.4) 3vw; font-size:calc(var(--u)*3.6); font-weight:700; }
   .card { background:var(--card); border-radius:calc(var(--u)*2.4); padding:calc(var(--u)*1.6) 1.8vw; min-height:0; }
@@ -54,7 +54,7 @@
   dialog .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:calc(var(--u)*1.4); }
   dialog button { background:#2d2d36; color:var(--tx); border:0; border-radius:10px; padding:10px 14px; font-size:15px; }
   .devs { margin-bottom:6px; } .dev { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #333; }
-  .st { font-size:13px; color:var(--sub); margin-top:3px; } .st.on { color:#22c55e; }
+  .st { font-size:13px; color:var(--sub); margin-top:3px; } .st.on { color:#22c55e; } .st.warn { color:#f59e0b; }
   .hint { font-size:12px; color:var(--sub); margin-top:8px; }
 
   @media (orientation: portrait) {
@@ -86,6 +86,7 @@
 <body>
 <div class="top">
   <button class="link" id="btnPm" style="color:inherit"><span class="dot" id="dPm"></span>파워미터</button>
+  <button class="link" id="btnTrTop" style="color:inherit"><span class="dot" id="dTr"></span>트레이너</button>
   <button class="link" id="btnHr" style="color:inherit"><span class="dot" id="dHr"></span>심박</button>
   <span class="sp"></span>
   <span id="cfg">FTP 200 W · 70.0 kg</span>
